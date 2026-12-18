@@ -1,0 +1,25 @@
+# Virtual environments & Python caches
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+
+# Raw OSMnx HTTP cache files
+cache/
+
+# Legacy single-city GraphML backup (repo ships merged twin_cities_drive.graphml)
+data/islamabad_full_drive.graphml
+
+# Private / local-only study & viva guides (never push to GitHub)
+build_beginner_guide_pdf.py
+build_viva_200_pdf.py
+report/Complete_Code_and_AI_Guide_Beginners.pdf
+report/Viva_200_Questions_and_Answers.pdf
+presentation/Presentation_Script_10min.md
+
+# OS / Editor files
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
