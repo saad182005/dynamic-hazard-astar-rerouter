@@ -40,11 +40,12 @@ dynamic-hazard-rerouter/
 │   └── twin_cities_drive.graphml       # Offline cached Islamabad & Rawalpindi drivable road network
 ├── tests/
 │   └── test_routing.py                 # 5 pytest checks (optimality, admissibility, VIP closure, compounding)
-├── report/
-│   ├── Dynamic_Hazard_AStar_Rerouter_Report.docx
-│   └── twin_cities_benchmark_chart.png
-├── presentation/
-│   └── Dynamic_Hazard_AStar_Rerouter_TwinCities.pptx
+├── doc/
+│   ├── report/
+│   │   ├── Dynamic_Hazard_AStar_Rerouter_Report.docx
+│   │   └── twin_cities_benchmark_chart.png
+│   └── presentation/
+│       └── Dynamic_Hazard_AStar_Rerouter_TwinCities.pptx
 ├── requirements.txt
 └── pytest.ini
 ```
