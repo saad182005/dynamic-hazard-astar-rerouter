@@ -43,17 +43,20 @@ def _best_edge_cost(
     penalty_map: Optional[Dict[EdgeKey, float]],
 ) -> Tuple[float, float]:
     """Return (min_effective_cost, corresponding_physical_length_m) across parallel edges."""
+    # MultiDiGraph can store multiple parallel edges (keys k) between the same two intersections (u, v)
     edge_bundle = G[u][v]
     best_cost = math.inf
     best_phys = math.inf
 
     for k, data in edge_bundle.items():
         phys_len = float(data.get("length", 1.0))
+        # Use dynamic hazard cost if this edge is penalized; otherwise use base physical length
         if penalty_map is not None and (u, v, k) in penalty_map:
             cost = penalty_map[(u, v, k)]
         else:
             cost = phys_len
 
+        # Keep the lowest-cost open lane between u and v
         if cost < best_cost:
             best_cost = cost
             best_phys = phys_len
@@ -75,8 +78,10 @@ def run_search(
       - "dijkstra": f(n) = g(n)          (Uniform Cost Search baseline)
       - "greedy":   f(n) = h(n)          (Greedy Best-First Search baseline)
     """
+    # Start high-resolution monotonic timer for latency benchmarking
     t0 = time.perf_counter()
 
+    # Trivial edge case: Origin and Destination snapped to the exact same intersection
     if start_node == goal_node:
         return SearchResult(
             mode=mode,
@@ -88,39 +93,46 @@ def run_search(
             explored_nodes=[start_node],
         )
 
+    # Cache destination coordinates once so heuristic evaluations stay fast
     nodes = G.nodes
     goal_lat = float(nodes[goal_node]["y"])
     goal_lon = float(nodes[goal_node]["x"])
 
     def heuristic(node_id: int) -> float:
+        # Dijkstra is uninformed (h = 0); A* and Greedy use admissible great-circle Haversine distance
         if mode == "dijkstra":
             return 0.0
         nd = nodes[node_id]
         return haversine_m(float(nd["y"]), float(nd["x"]), goal_lat, goal_lon)
 
+    # g_score: hazard-weighted dynamic cost minimized by A*/Dijkstra
+    # phys_score: true physical road meters driven (so UI reports real km even under soft penalties)
     g_score: Dict[int, float] = {start_node: 0.0}
     phys_score: Dict[int, float] = {start_node: 0.0}
-    came_from: Dict[int, int] = {}
-    closed: set[int] = set()
-    explored_order: List[int] = []
+    came_from: Dict[int, int] = {}      # Parent pointers for path reconstruction
+    closed: set[int] = set()            # Already-expanded nodes (O(1) membership check)
+    explored_order: List[int] = []      # Chronological expansion order for frontier visualization
 
     h_start = heuristic(start_node)
     f_start = h_start if mode in ("astar", "greedy") else 0.0
 
     # Min-heap entries: (priority_f, tie_breaker_counter, node_id)
+    # `counter` breaks ties deterministically in FIFO order when two nodes share the same f(n)
     counter = 0
     open_heap: List[Tuple[float, int, int]] = [(f_start, counter, start_node)]
 
     while open_heap:
+        # Pop the frontier node with the lowest priority f(n)
         _, _, current = heapq.heappop(open_heap)
 
+        # Lazily skip stale duplicate heap entries (Python heapq has no decrease-key)
         if current in closed:
             continue
         closed.add(current)
         explored_order.append(current)
 
+        # Goal reached: walk backward through parent pointers and reverse to get Start -> Goal path
         if current == goal_node:
-            # Reconstruct path
             path: List[int] = [current]
             while current in came_from:
                 current = came_from[current]
@@ -141,21 +153,24 @@ def run_search(
         current_g = g_score[current]
         current_phys = phys_score[current]
 
+        # Expand all valid outgoing directed road segments from `current`
         for neighbor in G.neighbors(current):
             if neighbor in closed:
                 continue
 
             edge_cost, edge_phys = _best_edge_cost(G, current, neighbor, penalty_map)
             if math.isinf(edge_cost):
-                # Pruned roadblock branch
+                # Pruned roadblock branch (Cost = inf)
                 continue
 
+            # Relaxation step: update neighbor if this path achieves a lower dynamic cost
             tentative_g = current_g + edge_cost
             if tentative_g < g_score.get(neighbor, math.inf):
                 came_from[neighbor] = current
                 g_score[neighbor] = tentative_g
                 phys_score[neighbor] = current_phys + edge_phys
 
+                # Compute priority according to the selected search strategy
                 if mode == "astar":
                     priority = tentative_g + heuristic(neighbor)
                 elif mode == "dijkstra":

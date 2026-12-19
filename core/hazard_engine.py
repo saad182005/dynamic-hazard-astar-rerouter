@@ -102,14 +102,17 @@ class Hazard:
 
 def haversine_m(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
     """Great-circle spherical distance between two coordinates in meters."""
+    # Convert degree coordinates and deltas to radians
     phi1 = math.radians(lat1)
     phi2 = math.radians(lat2)
     d_phi = math.radians(lat2 - lat1)
     d_lam = math.radians(lon2 - lon1)
 
+    # Standard Haversine half-chord formula on a sphere of radius EARTH_RADIUS_M
     sin_dphi = math.sin(d_phi * 0.5)
     sin_dlam = math.sin(d_lam * 0.5)
     a = sin_dphi * sin_dphi + math.cos(phi1) * math.cos(phi2) * sin_dlam * sin_dlam
+    # Clamp sqrt(a) to 1.0 to guard against floating-point domain errors in math.asin
     return 2.0 * EARTH_RADIUS_M * math.asin(min(1.0, math.sqrt(a)))
 
 
@@ -123,35 +126,44 @@ def compute_penalty_map(
     When multiple hazards overlap an edge, penalties compound multiplicatively
     (or immediately become inf if any overlapping hazard is a roadblock).
     """
+    # Fast exit when no hazards are active (returns empty overlay -> baseline routing)
     hazard_list = list(hazards)
     if not hazard_list:
         return {}
 
     penalties: Dict[EdgeKey, float] = {}
 
+    # Evaluate every precomputed road edge midpoint against active hazard circles
     for edge_key, (mid_lat, mid_lon, base_len) in edge_midpoints.items():
         effective_cost = base_len
         affected = False
 
         for hz in hazard_list:
+            # Ignore invalid/zero-radius hazards to prevent division by zero
             if hz.radius_m <= 0:
                 continue
 
             # Quick bounding-box pre-filter (~111,320 m per degree latitude)
+            # Eliminates >98% of distant edges before calling trigonometric Haversine
             deg_margin = (hz.radius_m / 111_000.0) * 1.25
             if abs(mid_lat - hz.lat) > deg_margin or abs(mid_lon - hz.lon) > deg_margin * 1.3:
                 continue
 
+            # Compute exact spherical distance from road midpoint to hazard center
             d_mid = haversine_m(mid_lat, mid_lon, hz.lat, hz.lon)
             if d_mid < hz.radius_m:
                 affected = True
                 if hz.is_roadblock:
+                    # Hard closure: set cost to infinity so A* prunes this branch completely
                     effective_cost = math.inf
                     break
+                # Soft radial hazard: peak multiplier (1 + P) at center, decaying smoothly to 1.0 at rim
                 p = max(1.0, float(hz.severity))
                 multiplier = 1.0 + p * ((hz.radius_m - d_mid) / hz.radius_m)
+                # Compound multiplicatively when multiple soft hazards overlap the same edge
                 effective_cost *= multiplier
 
+        # Store only affected edges in the sparse overlay dictionary
         if affected:
             penalties[edge_key] = effective_cost
 

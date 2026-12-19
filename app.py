@@ -353,6 +353,8 @@ COMMAND_CENTER_CSS = """
 
 st.markdown(COMMAND_CENTER_CSS, unsafe_allow_html=True)
 
+# Incident buttons rendered in the 3x2 grid when "Report Incident" mode is active
+# Maps internal HAZARD_TYPES key -> compact button label
 HAZARD_BUTTONS = [
     ("Protest / Dharna", "Protest / Dharna"),
     ("Riot / Civil Unrest", "Riot"),
@@ -363,6 +365,7 @@ HAZARD_BUTTONS = [
 ]
 
 
+# Load the 68,817-node Twin Cities road network, edge midpoints, and KD-Tree once into server RAM
 @st.cache_resource(show_spinner="Loading Twin Cities road network (Islamabad & Rawalpindi)...")
 def get_cached_graph():
     G = load_twin_cities_graph()
@@ -372,14 +375,18 @@ def get_cached_graph():
 
 
 def init_state() -> None:
+    """Initialize all per-user interactive session variables on first page load."""
+    # Selected Origin & Destination OSM node IDs
     if "start_node" not in st.session_state:
         st.session_state.start_node = None
     if "goal_node" not in st.session_state:
         st.session_state.goal_node = None
+    # Active hazards (already applied to routes) vs. pending hazards (awaiting Confirm Reroute)
     if "hazards" not in st.session_state:
         st.session_state.hazards = []
     if "pending_hazards" not in st.session_state:
         st.session_state.pending_hazards = []
+    # Incident-reporting controls (active tool, radius slider, roadblock toggle)
     if "reporting_hazard" not in st.session_state:
         st.session_state.reporting_hazard = False
     if "selected_hazard_type" not in st.session_state:
@@ -388,6 +395,7 @@ def init_state() -> None:
         st.session_state.hazard_radius_m = int(HAZARD_TYPES["Accident / Heavy Congestion"].default_radius_m)
     if "hazard_is_roadblock" not in st.session_state:
         st.session_state.hazard_is_roadblock = True
+    # QGIS-style map overlay visibility toggles (A* ON by default)
     if "show_astar" not in st.session_state:
         st.session_state.show_astar = True
     if "show_dijkstra" not in st.session_state:
@@ -396,6 +404,7 @@ def init_state() -> None:
         st.session_state.show_greedy = False
     if "show_explored" not in st.session_state:
         st.session_state.show_explored = False
+    # Cached routing results & click deduplication / map reset counter
     if "route_cache" not in st.session_state:
         st.session_state.route_cache = None
     if "last_click_sig" not in st.session_state:
@@ -438,11 +447,13 @@ def get_or_compute_route_bundle(
     hazards: List[Hazard],
 ) -> Dict:
     """Precompute & cache all three routes, metrics, and geometries for instant QGIS-style toggling."""
+    # Return cached bundle immediately if origin, destination, and active hazards have not changed
     sig = _make_route_signature(start_node, goal_node, hazards)
     cached = st.session_state.route_cache
     if cached is not None and cached.get("sig") == sig:
         return cached
 
+    # Cache miss: compute sparse hazard overlay, hazard-free baseline, and A*/Dijkstra/Greedy audit
     penalty_map = compute_penalty_map(edge_midpoints, hazards)
     baseline_res = run_search(G, start_node, goal_node, penalty_map=None, mode="astar")
     audit = run_comparative_audit(G, start_node, goal_node, penalty_map=penalty_map)
@@ -450,12 +461,14 @@ def get_or_compute_route_bundle(
     dijkstra_res = audit["dijkstra"]
     greedy_res = audit["greedy"]
 
+    # Pre-convert node paths to (lat, lon) polylines (plus a ~8 m offset copy for Dijkstra overlap visibility)
     baseline_coords = path_to_coords(G, baseline_res.path) if (baseline_res.found and baseline_res.path) else []
     astar_coords = path_to_coords(G, astar_res.path) if (astar_res.found and astar_res.path) else []
     dijkstra_coords = path_to_coords(G, dijkstra_res.path) if (dijkstra_res.found and dijkstra_res.path) else []
     dijkstra_offset_coords = [(lat + 0.00008, lon + 0.00008) for lat, lon in dijkstra_coords]
     greedy_coords = path_to_coords(G, greedy_res.path) if (greedy_res.found and greedy_res.path) else []
 
+    # Pre-sample explored frontier coordinates so toggling "Explored Frontiers" is instantaneous
     explored_coords = {
         "dijkstra": _sample_node_coords(G, dijkstra_res.explored_nodes, 450),
         "greedy": _sample_node_coords(G, greedy_res.explored_nodes, 350),
@@ -1117,6 +1130,8 @@ def main() -> None:
                 st.caption("Select an Origin and Destination on the map to generate the live A* vs. Dijkstra vs. Greedy audit.")
 
     # ── MAP CLICK HANDLER (DEDUPLICATED STRICTLY BY COORDINATE) ───────────────
+    # st_folium keeps returning the previous last_clicked after st.rerun(); comparing rounded
+    # (lat, lon) guarantees each click is processed exactly once with zero rerun loops.
     if map_event and map_event.get("last_clicked"):
         click = map_event["last_clicked"]
         click_sig = (round(click["lat"], 6), round(click["lng"], 6))
@@ -1125,12 +1140,15 @@ def main() -> None:
             lat, lon = click["lat"], click["lng"]
 
             if st.session_state.start_node is None:
+                # Step 1: Snap first click to nearest Twin Cities road intersection as Origin
                 st.session_state.start_node = snap_to_nearest_node(G, lat, lon, spatial_index=spatial_index)
                 st.rerun()
             elif st.session_state.goal_node is None:
+                # Step 2: Snap second click as Destination and trigger baseline route computation
                 st.session_state.goal_node = snap_to_nearest_node(G, lat, lon, spatial_index=spatial_index)
                 st.rerun()
             elif st.session_state.reporting_hazard or st.session_state.pending_hazards:
+                # Step 3: Stage a pending hazard circle on the map awaiting Confirm Reroute
                 spec = HAZARD_TYPES[st.session_state.selected_hazard_type]
                 st.session_state.pending_hazards.append(
                     Hazard(

@@ -34,6 +34,7 @@ def _make_mini_grid() -> nx.MultiDiGraph:
 
 
 def test_astar_matches_dijkstra_optimality():
+    """Verify A* finds the exact same minimum cost as Dijkstra with <= expanded nodes."""
     G = _make_mini_grid()
     audit = run_comparative_audit(G, start_node=0, goal_node=8)
     assert audit["astar"].found
@@ -43,6 +44,7 @@ def test_astar_matches_dijkstra_optimality():
 
 
 def test_roadblock_forces_detour_and_isolation_returns_none():
+    """Verify roadblocks (Cost = inf) force a valid detour and return None when goal is isolated."""
     G = _make_mini_grid()
     midpoints = {}
     for u, v, k, data in G.edges(keys=True, data=True):
@@ -80,6 +82,7 @@ def test_roadblock_forces_detour_and_isolation_returns_none():
 
 
 def test_haversine_admissibility_across_grid():
+    """Verify Haversine h(n) never overestimates true shortest road cost h*(n) for any node."""
     G = _make_mini_grid()
     goal = 8
     glat, glon = G.nodes[goal]["y"], G.nodes[goal]["x"]
@@ -90,6 +93,7 @@ def test_haversine_admissibility_across_grid():
 
 
 def test_vip_security_closure_forces_detour():
+    """Verify the VIP Movement / Security Closure preset prunes blocked edges and detours cleanly."""
     G = _make_mini_grid()
     midpoints = {
         (u, v, k): (
@@ -120,6 +124,7 @@ def test_vip_security_closure_forces_detour():
 
 
 def test_overlapping_soft_hazards_compound_without_mutating_graph():
+    """Verify overlapping soft hazards multiply penalties accurately while keeping base graph G immutable."""
     G = _make_mini_grid()
     midpoints = {
         (u, v, k): (
